@@ -21,10 +21,13 @@ import {
   Material,
   TextShape,
   pointerEventsSystem,
-  InputAction
+  InputAction,
+  PlayerIdentityData,
+  executeTask
 } from '@dcl/sdk/ecs'
 import { Color4, Vector3, Quaternion } from '@dcl/sdk/math'
 import { openExternalUrl } from '~system/RestrictedActions'
+import { getSceneBounds, getParcelRects, isPlayerInBounds, getPlayerPosition } from '@thestatic-tv/dcl-sdk'
 import { staticTV } from './index'
 
 // ===========================================================================
@@ -102,7 +105,7 @@ TextShape.create(subtitleText, { text: 'FREE Tier Example', fontSize: 2, textCol
 
 const descText = engine.addEntity()
 Transform.create(descText, { position: Vector3.create(8, 2.6, 13.8) })
-TextShape.create(descText, { text: 'Track visitors in your Decentraland scene\nSee real-time metrics on the board', fontSize: 1.4, textColor: Color4.Gray(), width: 12 })
+TextShape.create(descText, { text: 'Track visitors in your Decentraland scene\nVisitor stats, who is here and daily activity on your dashboard', fontSize: 1.4, textColor: Color4.Gray(), width: 12 })
 
 // Buttons
 const dashboardButton = engine.addEntity()
@@ -115,7 +118,7 @@ Transform.create(dashboardButtonText, { position: Vector3.create(6, 1.8, 13.75) 
 TextShape.create(dashboardButtonText, { text: 'GET API KEY', fontSize: 1.5, textColor: COLORS.darkPanel, width: 10 })
 pointerEventsSystem.onPointerDown(
   { entity: dashboardButton, opts: { button: InputAction.IA_POINTER, hoverText: 'Get your API key' } },
-  () => { openExternalUrl({ url: 'https://thestatic.tv/login' }) }
+  () => { openExternalUrl({ url: 'https://thestatic.tv/dashboard' }) }
 )
 
 const githubButton = engine.addEntity()
@@ -146,38 +149,64 @@ const boardTitle = engine.addEntity()
 Transform.create(boardTitle, { position: Vector3.create(8, 4.3, 2.2), rotation: Quaternion.fromEulerDegrees(0, 180, 0) })
 TextShape.create(boardTitle, { text: 'SCENE METRICS', fontSize: 2.5, textColor: COLORS.cyan, width: 12 })
 
-const statusLabel = engine.addEntity()
-Transform.create(statusLabel, { position: Vector3.create(4.5, 3.5, 2.2), rotation: Quaternion.fromEulerDegrees(0, 180, 0) })
-TextShape.create(statusLabel, { text: 'SESSION TIME', fontSize: 1.2, textColor: Color4.Gray(), width: 4 })
+// The board faces into the scene (its text rotated 180), so the visitor's left is +x: STATUS reads first.
+// IN SCENE vs SESSION: the session starts as soon as the scene loads, so it can be ACTIVE while you stand outside the
+// parcels (nearby). thestatic.tv counts the visit only once you step inside (the first heartbeat that says in scene).
+function boardText(x: number, y: number, text: string, fontSize: number, color: Color4) {
+  const entity = engine.addEntity()
+  Transform.create(entity, { position: Vector3.create(x, y, 2.2), rotation: Quaternion.fromEulerDegrees(0, 180, 0) })
+  TextShape.create(entity, { text, fontSize, textColor: color, width: 4 })
+  return entity
+}
 
-const timeValue = engine.addEntity()
-Transform.create(timeValue, { position: Vector3.create(4.5, 2.9, 2.2), rotation: Quaternion.fromEulerDegrees(0, 180, 0) })
-TextShape.create(timeValue, { text: '00:00', fontSize: 2.2, textColor: COLORS.white, width: 4 })
+function boardOrb(x: number, y: number) {
+  const entity = engine.addEntity()
+  Transform.create(entity, { position: Vector3.create(x, y, 2.1), scale: Vector3.create(0.3, 0.3, 0.3) })
+  MeshRenderer.setSphere(entity)
+  Material.setPbrMaterial(entity, { albedoColor: COLORS.yellow, emissiveColor: COLORS.yellow, emissiveIntensity: 3 })
+  return entity
+}
 
-const modeLabel = engine.addEntity()
-Transform.create(modeLabel, { position: Vector3.create(8, 3.5, 2.2), rotation: Quaternion.fromEulerDegrees(0, 180, 0) })
-TextShape.create(modeLabel, { text: 'SDK MODE', fontSize: 1.2, textColor: Color4.Gray(), width: 4 })
+// Session: green while active, red when not
+boardText(11.5, 3.65, 'STATUS', 1.2, Color4.Gray())
+const statusValue = boardText(11.5, 3.1, 'CONNECTING...', 1.8, COLORS.yellow)
+const statusOrb = boardOrb(12.6, 3.1)
 
-const modeValue = engine.addEntity()
-Transform.create(modeValue, { position: Vector3.create(8, 2.9, 2.2), rotation: Quaternion.fromEulerDegrees(0, 180, 0) })
-TextShape.create(modeValue, { text: 'FREE', fontSize: 1.8, textColor: COLORS.yellow, width: 4 })
+// Location: green in the scene's parcels, red outside
+boardText(8, 3.65, 'LOCATION', 1.2, Color4.Gray())
+const locationValue = boardText(8, 3.1, '--', 1.8, COLORS.yellow)
+const locationOrb = boardOrb(9.1, 3.1)
 
-const statusLabel2 = engine.addEntity()
-Transform.create(statusLabel2, { position: Vector3.create(11.5, 3.5, 2.2), rotation: Quaternion.fromEulerDegrees(0, 180, 0) })
-TextShape.create(statusLabel2, { text: 'STATUS', fontSize: 1.2, textColor: Color4.Gray(), width: 4 })
+// How long the session has run
+boardText(4.5, 3.65, 'SESSION TIME', 1.2, Color4.Gray())
+const timeValue = boardText(4.5, 3.1, '00:00', 2.2, COLORS.white)
 
-const statusValue = engine.addEntity()
-Transform.create(statusValue, { position: Vector3.create(11.5, 2.9, 2.2), rotation: Quaternion.fromEulerDegrees(0, 180, 0) })
-TextShape.create(statusValue, { text: 'CONNECTING...', fontSize: 1.8, textColor: COLORS.yellow, width: 4 })
+// Your position in the scene's own coordinates (x, z; one parcel is 0 to 16), and everyone the scene can see
+const positionValue = boardText(10.5, 2.4, 'POS: (--, --)', 1.4, COLORS.cyan)
+const playersValue = boardText(6, 2.4, 'PLAYERS: --', 1.4, COLORS.white)
 
-const statusOrb = engine.addEntity()
-Transform.create(statusOrb, { position: Vector3.create(12.5, 2.9, 2.1), scale: Vector3.create(0.3, 0.3, 0.3) })
-MeshRenderer.setSphere(statusOrb)
-Material.setPbrMaterial(statusOrb, { albedoColor: COLORS.yellow, emissiveColor: COLORS.yellow, emissiveIntensity: 3 })
+boardText(8, 1.7, 'A visit counts once you step inside. See every visit on your thestatic.tv dashboard', 1.2, Color4.Gray())
 
-const footerText = engine.addEntity()
-Transform.create(footerText, { position: Vector3.create(8, 1.7, 2.2), rotation: Quaternion.fromEulerDegrees(0, 180, 0) })
-TextShape.create(footerText, { text: 'All visits tracked in your dashboard', fontSize: 1.2, textColor: Color4.Gray(), width: 12 })
+// The scene's parcels, read once (the SDK's own in-scene check, the one its session uses)
+let sceneBounds: Awaited<ReturnType<typeof getSceneBounds>> = null
+executeTask(async () => {
+  sceneBounds = await getSceneBounds()
+})
+
+// A position inside the scene's parcels, with the SDK's half-meter margin at the edges
+function inParcels(p: { x: number; z: number }): boolean {
+  return getParcelRects().some(
+    (r) => p.x >= r.minX - 0.5 && p.x <= r.maxX + 0.5 && p.z >= r.minZ - 0.5 && p.z <= r.maxZ + 0.5
+  )
+}
+
+function setOrb(orb: ReturnType<typeof boardOrb>, on: boolean) {
+  Material.setPbrMaterial(orb, {
+    albedoColor: on ? COLORS.green : COLORS.red,
+    emissiveColor: on ? COLORS.greenGlow : COLORS.redGlow,
+    emissiveIntensity: 4
+  })
+}
 
 // Update system
 let sessionTime = 0
@@ -193,13 +222,26 @@ engine.addSystem((dt: number) => {
   const isActive = staticTV.session?.isSessionActive() ?? false
   TextShape.getMutable(statusValue).text = isActive ? 'ACTIVE' : 'OFFLINE'
   TextShape.getMutable(statusValue).textColor = isActive ? COLORS.green : COLORS.red
-  Material.setPbrMaterial(statusOrb, {
-    albedoColor: isActive ? COLORS.green : COLORS.red,
-    emissiveColor: isActive ? COLORS.greenGlow : COLORS.redGlow,
-    emissiveIntensity: 4
-  })
-  TextShape.getMutable(modeValue).text = staticTV.isFree ? 'FREE' : 'STANDARD'
-  TextShape.getMutable(modeValue).textColor = staticTV.isFree ? COLORS.yellow : COLORS.cyan
+  setOrb(statusOrb, isActive)
+
+  const inScene = sceneBounds !== null && isPlayerInBounds(sceneBounds)
+  TextShape.getMutable(locationValue).text = inScene ? 'IN SCENE' : 'OUTSIDE'
+  TextShape.getMutable(locationValue).textColor = inScene ? COLORS.green : COLORS.red
+  setOrb(locationOrb, inScene)
+
+  const pos = getPlayerPosition()
+  if (pos) TextShape.getMutable(positionValue).text = `POS: (${pos.x.toFixed(0)}, ${pos.z.toFixed(0)})`
+
+  // Every player the scene can see: in its parcels, or nearby. You are counted by the same check as LOCATION.
+  let playersIn = inScene ? 1 : 0
+  let playersNearby = inScene ? 0 : 1
+  for (const [entity, , transform] of engine.getEntitiesWith(PlayerIdentityData, Transform)) {
+    if (entity === engine.PlayerEntity) continue
+    if (inParcels(transform.position)) playersIn++
+    else playersNearby++
+  }
+  TextShape.getMutable(playersValue).text = `PLAYERS: ${playersIn} IN SCENE, ${playersNearby} NEARBY`
+
   const mins = Math.floor(sessionTime / 60)
   const secs = Math.floor(sessionTime % 60)
   TextShape.getMutable(timeValue).text = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`

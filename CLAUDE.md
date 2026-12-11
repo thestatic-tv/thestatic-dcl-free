@@ -4,7 +4,7 @@ Notes for an AI assistant (or you) working in a clone of this template. The READ
 
 ## What this is
 
-A starter Decentraland scene (SDK 7) connected to [thestatic.tv](https://thestatic.tv) through the [`@thestatic-tv/dcl-sdk`](https://www.npmjs.com/package/@thestatic-tv/dcl-sdk) package on its FREE tier: visitor tracking and session metrics (the demo shows the session's status and a timer). No video, guide or chat; those come with the Standard and Pro templates (below).
+A starter Decentraland scene (SDK 7) connected to [thestatic.tv](https://thestatic.tv) through the [`@thestatic-tv/dcl-sdk`](https://www.npmjs.com/package/@thestatic-tv/dcl-sdk) package on its FREE tier: visitor tracking and session metrics (the demo's board shows the session's status and time, IN SCENE or OUTSIDE with your position, and the players in and near the scene; a visit counts once the visitor steps inside), and on thestatic.tv the dashboard's visitor stats for the scene. No video, guide or chat; those come with the Standard and Pro templates (below).
 
 ## Files
 
@@ -42,4 +42,4 @@ The SDK's README is its documentation: on its npm page, https://www.npmjs.com/pa
 | Template | Adds |
 |---|---|
 | [Standard](https://github.com/thestatic-tv/thestatic-dcl-standard) | Video screen, Guide UI, Chat |
-| [Pro](https://github.com/thestatic-tv/thestatic-dcl-pro) | Everything in Standard, plus the in-scene Admin Panel |
+| [Pro](https://github.com/thestatic-tv/thestatic-dcl-pro) | Everything in Standard, plus the in-scene Admin Panel (with Decentraland's Live Streaming, DCL STREAM) and the Scene Panel on thestatic.tv |
